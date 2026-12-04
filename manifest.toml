@@ -1,0 +1,106 @@
+schema_version = 1
+id = "community.netease"
+name = "网易云音乐"
+version = "0.2.0"
+api_version = "0.2.0"
+min_capstan_version = "0.8.0"
+kind = "music_source"
+icon = "icon.png"
+accent_color = "#EC4141"
+author = "Capstan Community"
+description = "独立的网易云音乐 WASM 流媒体音乐来源插件：支持原生扫码登录、无损音质流媒体播放、每日推荐、个人歌单、多源搜索、红心同步、首页客制化与歌词拉取。"
+entrypoint = "plugin.wasm"
+
+[permissions]
+network = ["music.163.com", "*.music.163.com"]
+media_cdn = true
+secrets = true
+storage = true
+events = true
+
+[permissions.audio]
+source = true
+
+[permissions.lyrics]
+provider = true
+
+[permissions.ui]
+nav = true
+settings = true
+
+[[settings]]
+key = "quality"
+group = { zh = "播放与音质", en = "Playback" }
+label = { zh = "优先音质", en = "Preferred Quality" }
+description = { zh = "播放网易云曲目时向接口请求的音质档位（无损或 Hi-Res 需对应账号权益，不足时自动回退）" }
+type = "select"
+default = "lossless"
+options = [
+  { value = "standard", label = { zh = "标准 (128k)", en = "Standard" } },
+  { value = "exhigh", label = { zh = "极高 (320k)", en = "ExHigh" } },
+  { value = "lossless", label = { zh = "无损 (FLAC)", en = "Lossless" } },
+  { value = "hires", label = { zh = "Hi-Res", en = "Hi-Res" } },
+]
+
+[[settings]]
+key = "show_hero"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "顶部双列精选卡", en = "Hero Row" }
+description = { zh = "在网易云首页顶部展示「每日推荐」与今日开场精选大卡" }
+type = "toggle"
+default = true
+
+[[settings]]
+key = "show_quick_playlists"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "常用歌单快捷入口", en = "Quick Playlists" }
+description = { zh = "以三列横卡展示「我喜欢的音乐」与前两张常用个人歌单" }
+type = "toggle"
+default = true
+
+[[settings]]
+key = "show_recommended"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "推荐歌单横架", en = "Recommended Playlists" }
+description = { zh = "在首页展示网易云推荐歌单" }
+type = "toggle"
+default = true
+
+[[settings]]
+key = "show_my_playlists"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "首页展示更多个人歌单", en = "More Personal Playlists" }
+description = { zh = "在首页下方继续展示其余个人自建与收藏歌单" }
+type = "toggle"
+default = true
+
+[[settings]]
+key = "show_cloud"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "我的音乐云盘", en = "Cloud Disk" }
+description = { zh = "在网易云首页展示你上传到音乐云盘的曲目及完整云盘入口" }
+type = "toggle"
+default = true
+
+[[settings]]
+key = "recommend_limit"
+group = { zh = "首页客制化", en = "Home Customization" }
+label = { zh = "推荐歌单展示数量", en = "Recommended Count" }
+description = { zh = "控制首页推荐歌单横架拉取并展示的歌单数量" }
+type = "select"
+default = "12"
+options = [
+  { value = "6", label = { zh = "6 张", en = "6" } },
+  { value = "12", label = { zh = "12 张", en = "12" } },
+  { value = "18", label = { zh = "18 张", en = "18" } },
+  { value = "24", label = { zh = "24 张", en = "24" } },
+]
+
+[[settings]]
+key = "refresh_cache"
+group = { zh = "缓存与同步", en = "Cache & Sync" }
+label = { zh = "清空歌单与推荐缓存", en = "Clear Catalog Cache" }
+description = { zh = "清除本地缓存的每日推荐、推荐歌单、云盘与歌单曲目列表，下次打开自动重新拉取（不影响登录状态）" }
+type = "action_button"
+action = "refresh_cache"
+style = "default"

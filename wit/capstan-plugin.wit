@@ -1,0 +1,340 @@
+// Capstan 插件契约（WIT / Component Model）。
+//
+// 分层原则：
+//   * 控制面（登录、目录、搜索、解析播放地址）跑在 WASM 沙箱里；
+//   * 数据面（Range 拉流、缓存、解码、混音、WASAPI 输出）全部由宿主原生 Rust 完成。
+// 插件只描述「去哪里取」，不搬运 PCM，因此音质与延迟不受沙箱影响。
+
+package capstan:plugin@0.2.0;
+
+/// 宿主与插件共享的数据模型。
+interface types {
+  enum media-kind {
+    track,
+    album,
+    artist,
+    playlist,
+    folder,
+    radio,
+    unknown,
+  }
+
+  record media-item {
+    id: string,
+    kind: media-kind,
+    title: string,
+    subtitle: option<string>,
+    artist: option<string>,
+    album: option<string>,
+    duration-ms: option<u64>,
+    cover-url: option<string>,
+    track-no: option<u32>,
+    disc-no: option<u32>,
+    year: option<u16>,
+    format-hint: option<string>,
+    bitrate-kbps: option<u32>,
+    is-live: bool,
+    extra: list<tuple<string, string>>,
+  }
+
+  record page {
+    items: list<media-item>,
+    next-cursor: option<string>,
+  }
+
+  record quality-preference {
+    max-bitrate-kbps: option<u32>,
+    prefer-lossless: bool,
+  }
+
+  record http-stream {
+    url: string,
+    headers: list<tuple<string, string>>,
+    format-hint: option<string>,
+    bitrate-kbps: option<u32>,
+    duration-ms: option<u64>,
+    seekable: bool,
+    is-live: bool,
+    expires-at-unix: option<u64>,
+  }
+
+  record hls-stream {
+    playlist-url: string,
+    headers: list<tuple<string, string>>,
+    is-live: bool,
+  }
+
+  record custom-byte-stream {
+    handle: u64,
+    format-hint: option<string>,
+    total-len: option<u64>,
+    seekable: bool,
+  }
+
+  variant stream-spec {
+    http(http-stream),
+    hls(hls-stream),
+    custom-byte-stream(custom-byte-stream),
+  }
+
+  enum error-code {
+    invalid-request,
+    not-found,
+    unauthorized,
+    network-denied,
+    rate-limited,
+    unavailable,
+    internal,
+  }
+
+  record plugin-error {
+    code: error-code,
+    message: string,
+    retry-after-ms: option<u64>,
+  }
+}
+
+/// 媒体源：目录、搜索、详情与播放地址解析。
+interface media-source {
+  use types.{media-item, page, quality-preference, stream-spec, plugin-error};
+
+  list-roots: func() -> result<list<media-item>, plugin-error>;
+  browse: func(node-id: string, cursor: option<string>, limit: u32) -> result<page, plugin-error>;
+  search: func(query: string, scope: string, cursor: option<string>, limit: u32) -> result<page, plugin-error>;
+  get-track: func(item-id: string) -> result<option<media-item>, plugin-error>;
+  get-collection: func(collection-id: string) -> result<option<media-item>, plugin-error>;
+  get-album: func(album-id: string) -> result<option<media-item>, plugin-error>;
+  get-artist: func(artist-id: string) -> result<option<media-item>, plugin-error>;
+  resolve-stream: func(item-id: string, quality: quality-preference) -> result<stream-spec, plugin-error>;
+  /// 配合 `stream-spec.custom-byte-stream` 使用：按句柄分块拉取/寻址/关闭字节流。
+  read-stream: func(handle: u64, max-bytes: u32) -> result<list<u8>, plugin-error>;
+  seek-stream: func(handle: u64, offset: u64) -> result<u64, plugin-error>;
+  close-stream: func(handle: u64) -> result<_, plugin-error>;
+  sync-like: func(item-id: string, liked: bool) -> result<_, plugin-error>;
+  report-play: func(item-id: string, played-ms: u64) -> result<_, plugin-error>;
+}
+
+/// 非实时解码器扩展。输出的交错 f32 PCM 直接接入宿主 `LockFreeSource`。
+interface audio-decoder {
+  use types.{plugin-error};
+
+  record probe-info {
+    format: string,
+    sample-rate: option<u32>,
+    channels: option<u16>,
+  }
+
+  record decoded-chunk {
+    sample-rate: u32,
+    channels: u16,
+    frames: u32,
+    interleaved-f32: list<f32>,
+    is-last: bool,
+  }
+
+  probe: func(header: list<u8>, file-name: string) -> result<option<probe-info>, plugin-error>;
+  open: func(total-len: option<u64>) -> result<u64, plugin-error>;
+  decode: func(handle: u64, max-frames: u32) -> result<decoded-chunk, plugin-error>;
+  seek: func(handle: u64, frame: u64) -> result<u64, plugin-error>;
+  close: func(handle: u64) -> result<_, plugin-error>;
+}
+
+/// 非实时 DSP。宿主保证 `process` 只跑在混音推流线程，绝不进入 WASAPI 实时回调。
+interface dsp {
+  enum parameter-kind {
+    float,
+    integer,
+    boolean,
+    choice,
+  }
+
+  record parameter {
+    key: string,
+    label: string,
+    kind: parameter-kind,
+    min: option<f64>,
+    max: option<f64>,
+    default: option<f64>,
+    choices: list<string>,
+  }
+
+  record processor-info {
+    id: string,
+    name: string,
+    latency-frames: u32,
+  }
+
+  list-processors: func() -> list<processor-info>;
+  describe: func(id: string) -> result<list<parameter>, string>;
+  configure: func(id: string, params: list<tuple<string, string>>) -> result<_, string>;
+  process: func(id: string, sample-rate: u32, channels: u16, interleaved-f32: list<f32>) -> result<list<f32>, string>;
+}
+
+/// 歌词提供方。返回逐字时间轴，宿主负责与播放进度对齐。
+interface lyrics-provider {
+  record lyric-word {
+    start-ms: u32,
+    end-ms: u32,
+    text: string,
+  }
+
+  record lyric-line {
+    start-ms: u32,
+    end-ms: u32,
+    words: list<lyric-word>,
+    translation: option<string>,
+    romaji: option<string>,
+  }
+
+  record lyric-document {
+    lines: list<lyric-line>,
+    offset-ms: s32,
+    synced: bool,
+  }
+
+  search: func(title: string, artist: string, album: option<string>, duration-ms: option<u64>) -> result<list<string>, string>;
+  fetch: func(candidate-id: string) -> result<lyric-document, string>;
+}
+
+/// 封面与标签补全。
+interface metadata-provider {
+  record cover {
+    bytes: list<u8>,
+    mime: string,
+  }
+
+  record tag-completion {
+    title: option<string>,
+    artist: option<string>,
+    album: option<string>,
+    year: option<u16>,
+  }
+
+  fetch-cover: func(artist: string, album: string) -> result<option<cover>, string>;
+  complete-tags: func(title: string, artist: string, album: string) -> result<option<tag-completion>, string>;
+}
+
+/// 声明式 UI。插件只返回模型，宿主用当前主题包渲染原生组件。
+interface ui-contribution {
+  record nav-page {
+    id: string,
+    title: string,
+    icon: option<string>,
+  }
+
+  /// 插件连接与账号状态摘要，展示在「音乐来源」切换器与插件中心。
+  record source-status {
+    connected: bool,
+    supports-auth: bool,
+    summary: string,
+    account-name: option<string>,
+    avatar-url: option<string>,
+  }
+
+  record page-request {
+    page-id: string,
+    cursor: option<string>,
+    query: option<string>,
+  }
+
+  record action {
+    id: string,
+    label: string,
+    primary: bool,
+  }
+
+  enum block-kind {
+    heading,
+    paragraph,
+    search-bar,
+    shelf,
+    hero-row,
+    quick-grid,
+    tabs,
+    banner,
+    button,
+    track-table,
+    card-grid,
+    qr-code,
+    image,
+  }
+
+  record block {
+    kind: block-kind,
+    text: string,
+    item-ids: list<string>,
+    actions: list<action>,
+    /// 当 `kind == image` 时由宿主直接渲染的 PNG 或 WebP 字节流；`qr-code` 时直接用 `text` 绘制二维码。
+    image-bytes: option<list<u8>>,
+    /// 可选轮询刷新间隔（毫秒），用于扫码登录等异步状态更新场景。
+    poll-interval-ms: option<u32>,
+  }
+
+  status: func() -> source-status;
+  pages: func() -> list<nav-page>;
+  render: func(request: page-request) -> result<list<block>, string>;
+  on-action: func(action-id: string, payload: string) -> result<_, string>;
+}
+
+/// 播放与曲库生命周期事件。宿主投递非阻塞，插件在自己的 epoch 预算内消费。
+interface events {
+  record host-event {
+    kind: string,
+    payload-json: string,
+  }
+
+  on-event: func(event: host-event);
+}
+
+/// 宿主 HTTP 代理。每次请求都先过插件域名白名单，插件拿不到裸 socket。
+interface host-http {
+  record response {
+    status: u16,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+  }
+
+  fetch: func(method: string, url: string, headers: list<tuple<string, string>>, body: option<list<u8>>) -> result<response, string>;
+}
+
+/// 插件专属数据目录，宿主按 plugin-id 隔离。
+interface host-storage {
+  read: func(key: string) -> result<option<list<u8>>, string>;
+  write: func(key: string, value: list<u8>) -> result<_, string>;
+  remove: func(key: string) -> result<_, string>;
+  list-keys: func() -> result<list<string>, string>;
+}
+
+/// 系统凭据库（Windows Credential Manager / macOS Keychain / Secret Service）。
+interface host-secrets {
+  get: func(key: string) -> result<option<string>, string>;
+  set: func(key: string, value: string) -> result<_, string>;
+  delete: func(key: string) -> result<_, string>;
+}
+
+/// 宿主设置只读视图：让插件直接读取用户在设置页修改的声明式设置项（不含 secret 凭据）。
+interface host-settings {
+  get: func(key: string) -> option<string>;
+  list-keys: func() -> list<string>;
+}
+
+/// 宿主日志。写入 `logs/plugins/<id>.log`，不污染 app.log。
+interface host-log {
+  log: func(level: string, message: string);
+}
+
+world plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export media-source;
+  export audio-decoder;
+  export dsp;
+  export lyrics-provider;
+  export metadata-provider;
+  export ui-contribution;
+  export events;
+}

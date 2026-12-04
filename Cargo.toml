@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [".", "packer"]
+
+[package]
+name = "capstan-plugin-netease"
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Standalone Capstan WASM Component plugin for NetEase Cloud Music streaming."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wit-bindgen = "0.57.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

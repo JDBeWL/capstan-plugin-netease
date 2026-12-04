@@ -1,0 +1,4 @@
+/target
+/dist
+*.capstan-pkg
+SHA256SUMS

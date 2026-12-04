@@ -1,0 +1,39 @@
+name: Release .capstan-pkg
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build WASM core module
+        run: cargo build --release --target wasm32-unknown-unknown
+
+      - name: Encode Component & pack .capstan-pkg
+        run: cargo run --release -p capstan-plugin-netease-packer -- --out dist
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.capstan-pkg
+            dist/SHA256SUMS
