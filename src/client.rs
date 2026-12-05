@@ -201,7 +201,18 @@ impl<'a, T: HttpTransport> NeteaseClient<'a, T> {
             .and_then(Value::as_str)
             .unwrap_or("网易云用户")
             .to_owned();
-        Ok(Some(AccountProfile { user_id, nickname }))
+        let avatar_url = profile
+            .get("avatarUrl")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(normalize_cover_url);
+        Ok(Some(AccountProfile {
+            user_id,
+            nickname,
+            avatar_url,
+            avatar_checked: true,
+        }))
     }
 
     pub fn search_songs(&self, query: &str, limit: u32) -> Result<Vec<CachedItem>, String> {
@@ -489,7 +500,7 @@ impl<'a, T: HttpTransport> NeteaseClient<'a, T> {
                 .get("picUrl")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(thumb_cover_url);
+                .map(normalize_cover_url);
             Some(CachedItem {
                 id: format!("alb:{id_num}"),
                 kind: CachedKind::Album,
@@ -557,7 +568,7 @@ impl<'a, T: HttpTransport> NeteaseClient<'a, T> {
                 .or_else(|| art.get("img1v1Url"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
-                .map(thumb_cover_url);
+                .map(normalize_cover_url);
             let art_id = format!("art:{id_num}");
             Some(CachedItem {
                 id: art_id.clone(),
@@ -821,14 +832,19 @@ impl<'a, T: HttpTransport> NeteaseClient<'a, T> {
                 "yrv": -1,
             }),
         )?;
+        if value.get("nolyric").and_then(Value::as_bool) == Some(true)
+            || value.get("pureMusic").and_then(Value::as_bool) == Some(true)
+        {
+            return Ok(Vec::new());
+        }
         let raw_lrc = value
             .get("lrc")
             .and_then(|lrc| lrc.get("lyric"))
             .and_then(Value::as_str)
             .unwrap_or_default();
         let mut lines = parse_lrc(raw_lrc);
-        if lines.is_empty() {
-            return Ok(lines);
+        if !has_substantive_lyric_lines(&lines) {
+            return Ok(Vec::new());
         }
 
         let tlyric =
@@ -884,12 +900,24 @@ pub fn extract_cookie(headers: &[(String, String)], cookie_name: &str) -> Option
     None
 }
 
-fn thumb_cover_url(raw: &str) -> String {
-    let url = upgrade_https(raw);
-    if url.contains('?') {
-        format!("{url}&param=300y300")
+/// 统一封面 URL 为 HTTPS 并保留原图地址，由宿主拉取一次后按界面档位本地缩放。
+fn normalize_cover_url(raw: &str) -> String {
+    let url = upgrade_https(raw.trim());
+    let Some((base, query)) = url.split_once('?') else {
+        return url;
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| {
+            let key = pair.split_once('=').map_or(*pair, |(k, _)| k);
+            !key.eq_ignore_ascii_case("param")
+        })
+        .collect();
+    if kept.is_empty() {
+        base.to_owned()
     } else {
-        format!("{url}?param=300y300")
+        format!("{base}?{}", kept.join("&"))
     }
 }
 
@@ -991,7 +1019,7 @@ fn parse_cloud_song_item(entry: &Value) -> Option<CachedItem> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     let duration_ms = simple
         .and_then(|s| s.get("dt").or_else(|| s.get("duration")))
         .and_then(Value::as_u64)
@@ -1070,7 +1098,7 @@ fn parse_song_item(song: &Value) -> Option<CachedItem> {
         .and_then(|al| al.get("picUrl"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     let duration_ms = song
         .get("dt")
         .or_else(|| song.get("duration"))
@@ -1117,7 +1145,7 @@ fn parse_artist_search_item(art: &Value) -> Option<CachedItem> {
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
         })
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     let art_id = format!("art:{id}");
     Some(CachedItem {
         id: art_id.clone(),
@@ -1159,7 +1187,7 @@ fn parse_album_search_item(al: &Value) -> Option<CachedItem> {
         .get("picUrl")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     Some(CachedItem {
         id: format!("alb:{id}"),
         kind: CachedKind::Album,
@@ -1200,7 +1228,7 @@ fn parse_playlist_search_item(pl: &Value) -> Option<CachedItem> {
         .get("coverImgUrl")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     Some(CachedItem {
         id: format!("pl:{id}"),
         kind: CachedKind::Playlist,
@@ -1224,7 +1252,7 @@ fn parse_playlist_item(pl: &Value) -> Option<CachedItem> {
         .get("coverImgUrl")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     Some(CachedItem {
         id: format!("pl:{id}"),
         kind: CachedKind::Playlist,
@@ -1250,7 +1278,7 @@ fn parse_recommended_playlist_item(pl: &Value) -> Option<CachedItem> {
         .or_else(|| pl.get("coverImgUrl"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(thumb_cover_url);
+        .map(normalize_cover_url);
     let subtitle = if play_count >= 10_000 {
         format!("{} 万次播放 · {} 首", play_count / 10_000, track_count)
     } else if track_count > 0 {
@@ -1327,6 +1355,204 @@ fn lyric_field_text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 fn is_lyric_placeholder(text: &str) -> bool {
     text.chars()
         .all(|ch| ch.is_whitespace() || matches!(ch, '/' | '／' | '\\' | '＼'))
+}
+
+/// 过滤歌词搜索候选：要求歌名严格一致，并在提供歌手或时长时校验一致，避免返回无关曲目。
+pub fn filter_matching_lyric_ids(
+    songs: &[CachedItem],
+    title: &str,
+    artist: &str,
+    duration_ms: Option<u64>,
+) -> Vec<String> {
+    let want_title = normalize_match_text(title);
+    if want_title.is_empty() {
+        return Vec::new();
+    }
+    let want_artists = split_artist_tokens(artist);
+    songs
+        .iter()
+        .filter(|song| {
+            if normalize_match_text(&song.title) != want_title {
+                return false;
+            }
+            if let Some(want_ms) = duration_ms {
+                let Some(cand_ms) = song.duration_ms else {
+                    return false;
+                };
+                if want_ms.abs_diff(cand_ms) > 3_000 {
+                    return false;
+                }
+            }
+            if !want_artists.is_empty() {
+                let cand_artists = song
+                    .artist
+                    .as_deref()
+                    .map(split_artist_tokens)
+                    .unwrap_or_default();
+                if cand_artists.is_empty()
+                    || !want_artists.iter().any(|item| cand_artists.contains(item))
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(|song| song.id.clone())
+        .collect()
+}
+
+fn normalize_match_text(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn split_artist_tokens(raw: &str) -> Vec<String> {
+    raw.split(['/', ',', '、', '&', ';', '，'])
+        .map(normalize_match_text)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// 至少包含一行实质歌词正文才视为有效歌词，拦截纯音乐提示及仅含演职员/艺术家元信息的响应。
+pub fn has_substantive_lyric_lines(lines: &[ParsedLyricLine]) -> bool {
+    lines.iter().any(|line| !is_non_lyric_line(&line.text))
+}
+
+fn is_non_lyric_line(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().all(|ch| {
+            ch.is_whitespace()
+                || ch.is_ascii_punctuation()
+                || matches!(ch, '／' | '＼' | '—' | '·' | '•' | '～')
+        })
+    {
+        return true;
+    }
+    if trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.contains("\"tx\"") {
+        return true;
+    }
+    let compact: String = trimmed
+        .to_lowercase()
+        .chars()
+        .filter(|ch| {
+            !ch.is_whitespace()
+                && !matches!(
+                    ch,
+                    ',' | '，' | '。' | '.' | '!' | '！' | '~' | '～' | '-' | '—'
+                )
+        })
+        .collect();
+    if matches!(
+        compact.as_str(),
+        "纯音乐请欣赏"
+            | "纯音乐"
+            | "此歌曲为没有填词的纯音乐请您欣赏"
+            | "此歌曲为没有填词的纯音乐"
+            | "没有填词的纯音乐"
+            | "暂无歌词"
+            | "无歌词"
+            | "instrumental"
+            | "puremusic"
+            | "nolyrics"
+    ) || compact.contains("没有填词的纯音乐")
+        || compact.contains("纯音乐请欣赏")
+        || compact.contains("纯音乐请您欣赏")
+    {
+        return true;
+    }
+    if let Some(colon_idx) = trimmed.find([':', '：']) {
+        let raw_key = trimmed[..colon_idx].trim();
+        if !raw_key.is_empty() && raw_key.chars().count() <= 24 {
+            let key: String = raw_key
+                .to_lowercase()
+                .chars()
+                .filter(|ch| {
+                    !ch.is_whitespace()
+                        && !matches!(ch, '【' | '】' | '[' | ']' | '(' | ')' | '（' | '）')
+                })
+                .collect();
+            let parts: Vec<&str> = key
+                .split(['/', '、', '&', '+', '·'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !parts.is_empty() && parts.iter().all(|part| is_credit_label(part)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_credit_label(key: &str) -> bool {
+    matches!(
+        key,
+        "作词"
+            | "词"
+            | "填词"
+            | "作曲"
+            | "曲"
+            | "谱曲"
+            | "编曲"
+            | "编"
+            | "词曲"
+            | "作词作曲"
+            | "作词作曲编曲"
+            | "演唱"
+            | "唱"
+            | "歌手"
+            | "原唱"
+            | "翻唱"
+            | "人声"
+            | "艺人"
+            | "艺术家"
+            | "制作人"
+            | "制作"
+            | "监制"
+            | "出品"
+            | "发行"
+            | "策划"
+            | "统筹"
+            | "混音"
+            | "母带"
+            | "录音"
+            | "和声"
+            | "吉他"
+            | "贝斯"
+            | "鼓"
+            | "键盘"
+            | "钢琴"
+            | "弦乐"
+            | "曲名"
+            | "歌名"
+            | "专辑"
+            | "op"
+            | "sp"
+            | "by"
+            | "lyric"
+            | "lyrics"
+            | "lyricist"
+            | "words"
+            | "composer"
+            | "compose"
+            | "music"
+            | "arranger"
+            | "arrangement"
+            | "vocal"
+            | "vocals"
+            | "singer"
+            | "artist"
+            | "artists"
+            | "producer"
+            | "mixing"
+            | "mixedby"
+            | "mastering"
+            | "masteredby"
+    )
 }
 
 fn set_aux_text(target: &mut ParsedLyricLine, text: &str, is_translation: bool) {
@@ -1491,7 +1717,7 @@ mod tests {
         assert_eq!(songs[0].id, "song:186016");
         assert_eq!(
             songs[0].cover_url.as_deref(),
-            Some("https://p1.music.126.net/cover.jpg?param=300y300")
+            Some("https://p1.music.126.net/cover.jpg")
         );
 
         let stream = client
@@ -1920,5 +2146,117 @@ mod tests {
             .expect("cloud fallback url");
         assert_eq!(stream.url, "https://m801.music.126.net/cloud-private.flac");
         assert_eq!(stream.format_hint.as_deref(), Some("flac"));
+    }
+
+    #[test]
+    fn normalizes_cover_url_without_forcing_fixed_thumbnail_size() {
+        assert_eq!(
+            super::normalize_cover_url("http://p1.music.126.net/a.jpg"),
+            "https://p1.music.126.net/a.jpg"
+        );
+        assert_eq!(
+            super::normalize_cover_url("https://p2.music.126.net/b.jpg?param=300y300"),
+            "https://p2.music.126.net/b.jpg"
+        );
+        assert_eq!(
+            super::normalize_cover_url("http://p3.music.126.net/c.jpg?foo=1&param=200y200&bar=2"),
+            "https://p3.music.126.net/c.jpg?foo=1&bar=2"
+        );
+    }
+
+    #[test]
+    fn account_profile_parses_normalized_avatar_url() {
+        let transport = MockTransport(Box::new(|url| {
+            assert!(url.contains("/weapi/w/nuser/account/get"));
+            let body = serde_json::json!({
+                "code": 200,
+                "profile": {
+                    "userId": 10086,
+                    "nickname": "ReW1ND_T",
+                    "avatarUrl": "http://p1.music.126.net/avatar/demo.jpg?param=180y180"
+                }
+            });
+            HttpResp {
+                status: 200,
+                headers: Vec::new(),
+                body: body.to_string().into_bytes(),
+            }
+        }));
+        let client = NeteaseClient::new(&transport, Some("tok".to_owned()), None, 1);
+        let profile = client
+            .account_profile()
+            .expect("profile ok")
+            .expect("some profile");
+        assert_eq!(profile.user_id, 10086);
+        assert_eq!(profile.nickname, "ReW1ND_T");
+        assert_eq!(
+            profile.avatar_url.as_deref(),
+            Some("https://p1.music.126.net/avatar/demo.jpg")
+        );
+        assert!(profile.avatar_checked);
+    }
+
+    #[test]
+    fn lyrics_filter_rejects_mismatched_songs_and_credit_only_payloads() {
+        let songs = vec![
+            crate::state::CachedItem {
+                id: "song:1".to_owned(),
+                kind: crate::state::CachedKind::Track,
+                title: "另一首歌".to_owned(),
+                subtitle: None,
+                artist: Some("平行四界Quadimension".to_owned()),
+                artist_id: None,
+                artist_links: Vec::new(),
+                album: None,
+                album_id: None,
+                duration_ms: Some(170_000),
+                cover_url: None,
+            },
+            crate::state::CachedItem {
+                id: "song:2".to_owned(),
+                kind: crate::state::CachedKind::Track,
+                title: "荼蘼".to_owned(),
+                subtitle: None,
+                artist: Some("平行四界Quadimension".to_owned()),
+                artist_id: None,
+                artist_links: Vec::new(),
+                album: Some("荼蘼".to_owned()),
+                album_id: None,
+                duration_ms: Some(170_500),
+                cover_url: None,
+            },
+        ];
+        assert_eq!(
+            super::filter_matching_lyric_ids(&songs, "荼蘼", "平行四界Quadimension", Some(170_000)),
+            vec!["song:2".to_owned()]
+        );
+        assert!(
+            super::filter_matching_lyric_ids(
+                &songs,
+                "不存在的曲名",
+                "平行四界Quadimension",
+                Some(170_000)
+            )
+            .is_empty()
+        );
+
+        let credits_only =
+            parse_lrc("[00:00.00]作词：某人\n[00:01.00]作曲：平行四界Quadimension\n");
+        assert!(!super::has_substantive_lyric_lines(&credits_only));
+
+        let transport = MockTransport(Box::new(|_| {
+            let body = serde_json::json!({
+                "code": 200,
+                "nolyric": true,
+                "lrc": { "lyric": "[00:00.00]纯音乐，请欣赏" }
+            });
+            HttpResp {
+                status: 200,
+                headers: Vec::new(),
+                body: body.to_string().into_bytes(),
+            }
+        }));
+        let client = NeteaseClient::new(&transport, None, None, 2);
+        assert!(client.fetch_song_lyrics("song:999").expect("ok").is_empty());
     }
 }

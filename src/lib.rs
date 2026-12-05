@@ -200,7 +200,11 @@ mod wasm_plugin {
             }
             return;
         }
-        if cache.account.is_none() {
+        if cache
+            .account
+            .as_ref()
+            .is_none_or(|account| !account.avatar_checked)
+        {
             let client = current_client(cache);
             if let Ok(Some(profile)) = client.account_profile() {
                 cache.account = Some(profile);
@@ -447,38 +451,24 @@ mod wasm_plugin {
                 });
             }
 
-            if show_quick {
-                let mut quick_ids: Vec<String> =
-                    cache.playlist_ids.iter().take(3).cloned().collect();
-                if show_cloud && !cache.cloud_ids.is_empty() {
-                    if quick_ids.len() >= 3 {
-                        quick_ids.insert(1, "cloud".to_owned());
-                    } else {
-                        quick_ids.push("cloud".to_owned());
-                    }
-                }
-                if !quick_ids.is_empty() {
-                    blocks.push(ui_contribution::Block {
-                        kind: ui_contribution::BlockKind::QuickGrid,
-                        text: String::new(),
-                        item_ids: quick_ids,
-                        actions: playlist_action("打开歌单"),
-                        image_bytes: None,
-                        poll_interval_ms: None,
-                    });
+            let mut quick_ids: Vec<String> = if show_quick {
+                cache.playlist_ids.iter().take(3).cloned().collect()
+            } else {
+                Vec::new()
+            };
+            if show_cloud && !cache.cloud_ids.is_empty() {
+                if quick_ids.len() >= 3 {
+                    quick_ids.insert(1, "cloud".to_owned());
+                } else {
+                    quick_ids.push("cloud".to_owned());
                 }
             }
-
-            if show_cloud && !cache.cloud_ids.is_empty() {
-                blocks.push(block(
-                    ui_contribution::BlockKind::Heading,
-                    format!("我的音乐云盘 · {} 首", cache.cloud_ids.len()),
-                ));
+            if !quick_ids.is_empty() {
                 blocks.push(ui_contribution::Block {
-                    kind: ui_contribution::BlockKind::TrackTable,
+                    kind: ui_contribution::BlockKind::QuickGrid,
                     text: String::new(),
-                    item_ids: cache.cloud_ids.iter().take(10).cloned().collect(),
-                    actions: Vec::new(),
+                    item_ids: quick_ids,
+                    actions: playlist_action("打开歌单"),
                     image_bytes: None,
                     poll_interval_ms: None,
                 });
@@ -1226,8 +1216,11 @@ mod wasm_plugin {
                     avatar_url: None,
                 };
             }
-            let had_account = cache.account.is_some();
-            if !had_account {
+            let needs_profile = cache
+                .account
+                .as_ref()
+                .is_none_or(|account| !account.avatar_checked);
+            if needs_profile {
                 let client = current_client(&mut cache);
                 if let Ok(Some(profile)) = client.account_profile() {
                     cache.account = Some(profile);
@@ -1240,7 +1233,7 @@ mod wasm_plugin {
                     supports_auth: true,
                     summary: format!("已登录 {}", account.nickname),
                     account_name: Some(account.nickname.clone()),
-                    avatar_url: None,
+                    avatar_url: account.avatar_url.clone(),
                 }
             } else {
                 ui_contribution::SourceStatus {
@@ -1349,10 +1342,10 @@ mod wasm_plugin {
             title: String,
             artist: String,
             _album: Option<String>,
-            _duration_ms: Option<u64>,
+            duration_ms: Option<u64>,
         ) -> Result<Vec<String>, String> {
             let query = if artist.trim().is_empty() {
-                title
+                title.clone()
             } else {
                 format!("{title} {artist}")
             };
@@ -1360,7 +1353,12 @@ mod wasm_plugin {
             let client = current_client(&mut cache);
             let songs = client.search_songs(&query, 5)?;
             save_cache(&cache);
-            Ok(songs.into_iter().map(|s| s.id).collect())
+            Ok(crate::client::filter_matching_lyric_ids(
+                &songs,
+                &title,
+                &artist,
+                duration_ms,
+            ))
         }
 
         fn fetch(candidate_id: String) -> Result<lyrics_provider::LyricDocument, String> {

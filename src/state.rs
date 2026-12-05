@@ -42,6 +42,11 @@ pub struct CachedItem {
 pub struct AccountProfile {
     pub user_id: u64,
     pub nickname: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    /// 标记是否已向账号接口查询过头像，用于兼容旧缓存自动补拉一次。
+    #[serde(default)]
+    pub avatar_checked: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

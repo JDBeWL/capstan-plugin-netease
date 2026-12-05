@@ -1,9 +1,9 @@
 schema_version = 1
 id = "community.netease"
 name = "网易云音乐"
-version = "0.2.0"
-api_version = "0.2.0"
-min_capstan_version = "0.8.0"
+version = "0.2.1"
+api_version = "0.2.1"
+min_capstan_version = "0.8.7"
 kind = "music_source"
 icon = "icon.png"
 accent_color = "#EC4141"
@@ -78,7 +78,7 @@ default = true
 key = "show_cloud"
 group = { zh = "首页客制化", en = "Home Customization" }
 label = { zh = "我的音乐云盘", en = "Cloud Disk" }
-description = { zh = "在网易云首页展示你上传到音乐云盘的曲目及完整云盘入口" }
+description = { zh = "在网易云首页快捷入口展示「我的音乐云盘」卡片，点击进入完整云盘曲目列表" }
 type = "toggle"
 default = true
 
