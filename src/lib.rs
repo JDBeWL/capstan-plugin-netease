@@ -15,7 +15,7 @@ mod wasm_plugin {
     });
 
     use crate::client::{HttpResp, HttpTransport, NeteaseClient, QrPollOutcome, REFERER};
-    use crate::state::{CachedItem, CachedKind, PluginCache};
+    use crate::state::{CachedItem, CachedKind, ITEMS_BYTE_BUDGET, PluginCache};
 
     use capstan::plugin::types::{ErrorCode, HttpStream, MediaKind};
     use capstan::plugin::{host_http, host_log, host_secrets, host_settings, host_storage};
@@ -27,6 +27,9 @@ mod wasm_plugin {
     };
 
     const STATE_KEY: &str = "state_v1";
+    /// 曲目/歌单元数据单独成键。宿主单值上限 4 MiB，和账号/歌单混在一个键里
+    /// 时，条目增长到约一万首就会让整个键被拒写，登录态与喜欢状态随之丢失。
+    const ITEMS_KEY: &str = "items_v1";
     const SECRET_MUSIC_U: &str = "music_u";
     const SECRET_CSRF: &str = "csrf";
 
@@ -49,14 +52,38 @@ mod wasm_plugin {
     }
 
     fn load_cache() -> PluginCache {
-        match host_storage::read(STATE_KEY) {
+        let mut cache = match host_storage::read(STATE_KEY) {
             Ok(Some(bytes)) => PluginCache::from_bytes(&bytes),
             _ => PluginCache::default(),
+        };
+        // 旧版把所有内容写在 `state_v1`：读不到 `items_v1` 时保留迁移出的条目，
+        // 下一次保存会自动把它们拆到新键里。
+        match host_storage::read(ITEMS_KEY) {
+            Ok(Some(bytes)) => {
+                match serde_json::from_slice::<std::collections::BTreeMap<String, CachedItem>>(
+                    &bytes,
+                ) {
+                    Ok(items) => cache.items = items,
+                    Err(error) => {
+                        host_log::log("warn", &format!("曲目缓存损坏，已忽略：{error}"));
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(error) => host_log::log("warn", &format!("读取曲目缓存失败：{error}")),
         }
+        cache
     }
 
     fn save_cache(cache: &PluginCache) {
-        let _ = host_storage::write(STATE_KEY, &cache.to_bytes());
+        // 两块状态分开写：即使条目缓存被裁剪或写入失败，账号、歌单与红心集也不受影响。
+        if let Err(error) = host_storage::write(STATE_KEY, &cache.to_bytes()) {
+            host_log::log("warn", &format!("保存插件状态失败：{error}"));
+        }
+        let items = cache.encode_items_bounded(ITEMS_BYTE_BUDGET);
+        if let Err(error) = host_storage::write(ITEMS_KEY, &items) {
+            host_log::log("warn", &format!("保存曲目缓存失败：{error}"));
+        }
     }
 
     fn read_secret(key: &str) -> Option<String> {

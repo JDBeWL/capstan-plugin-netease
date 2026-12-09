@@ -1,14 +1,14 @@
 schema_version = 1
 id = "community.netease"
 name = "网易云音乐"
-version = "0.2.1"
-api_version = "0.2.1"
+version = "0.2.3"
+api_version = "0.2.0"
 min_capstan_version = "0.8.7"
 kind = "music_source"
 icon = "icon.png"
 accent_color = "#EC4141"
 author = "Capstan Community"
-description = "独立的网易云音乐 WASM 流媒体音乐来源插件：支持原生扫码登录、无损音质流媒体播放、每日推荐、个人歌单、多源搜索、红心同步、首页客制化与歌词拉取。"
+description = ""
 entrypoint = "plugin.wasm"
 
 [permissions]
@@ -32,7 +32,7 @@ settings = true
 key = "quality"
 group = { zh = "播放与音质", en = "Playback" }
 label = { zh = "优先音质", en = "Preferred Quality" }
-description = { zh = "播放网易云曲目时向接口请求的音质档位（无损或 Hi-Res 需对应账号权益，不足时自动回退）" }
+description = { zh = "音质档位" }
 type = "select"
 default = "lossless"
 options = [
@@ -46,7 +46,7 @@ options = [
 key = "show_hero"
 group = { zh = "首页客制化", en = "Home Customization" }
 label = { zh = "顶部双列精选卡", en = "Hero Row" }
-description = { zh = "在网易云首页顶部展示「每日推荐」与今日开场精选大卡" }
+description = { zh = "在网易云首页顶部展示「每日推荐」与今日开场精选" }
 type = "toggle"
 default = true
 
@@ -78,7 +78,7 @@ default = true
 key = "show_cloud"
 group = { zh = "首页客制化", en = "Home Customization" }
 label = { zh = "我的音乐云盘", en = "Cloud Disk" }
-description = { zh = "在网易云首页快捷入口展示「我的音乐云盘」卡片，点击进入完整云盘曲目列表" }
+description = { zh = "在网易云首页快捷入口展示「我的音乐云盘」" }
 type = "toggle"
 default = true
 
@@ -100,7 +100,7 @@ options = [
 key = "refresh_cache"
 group = { zh = "缓存与同步", en = "Cache & Sync" }
 label = { zh = "清空歌单与推荐缓存", en = "Clear Catalog Cache" }
-description = { zh = "清除本地缓存的每日推荐、推荐歌单、云盘与歌单曲目列表，下次打开自动重新拉取（不影响登录状态）" }
+description = { zh = "清除本地缓存的每日推荐、推荐歌单、云盘与歌单曲目列表" }
 type = "action_button"
 action = "refresh_cache"
 style = "default"

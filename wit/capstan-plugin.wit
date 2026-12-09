@@ -323,6 +323,7 @@ interface host-log {
   log: func(level: string, message: string);
 }
 
+/// 完整插件契约：导出全部能力，兼容现有插件（如内置参考插件）。
 world plugin {
   import host-http;
   import host-settings;
@@ -336,5 +337,79 @@ world plugin {
   export lyrics-provider;
   export metadata-provider;
   export ui-contribution;
+  export events;
+}
+
+// 以下为单能力 world。插件只需按自身能力选择其中一个 world 编译，
+// 宿主按组件实际导出逐个加载能力，不再强制实现无关接口的桩。
+// 需要多个能力时仍可使用上面的完整 world。
+
+world media-source-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export media-source;
+}
+
+world audio-decoder-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export audio-decoder;
+}
+
+world dsp-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export dsp;
+}
+
+world lyrics-provider-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export lyrics-provider;
+}
+
+world metadata-provider-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export metadata-provider;
+}
+
+world ui-contribution-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
+  export ui-contribution;
+}
+
+world events-plugin {
+  import host-http;
+  import host-settings;
+  import host-storage;
+  import host-secrets;
+  import host-log;
+
   export events;
 }
