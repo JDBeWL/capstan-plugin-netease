@@ -7,4 +7,4 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 sha2 = "0.10"
 wit-component = "0.263.0"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
