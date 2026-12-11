@@ -1301,7 +1301,7 @@ fn parse_recommended_playlist_item(pl: &Value) -> Option<CachedItem> {
     })
 }
 
-/// 解析标准 LRC 文本（支持 `[mm:ss.xx]` 与 `[mm:ss.xxx]` 及同行多时间戳）。
+/// 解析 LRC 文本。小数分隔符支持 `.` 和网易云部分曲目使用的 `:`，也支持同行多时间戳。
 pub fn parse_lrc(lrc: &str) -> Vec<ParsedLyricLine> {
     let mut entries: Vec<(u32, String)> = Vec::new();
     for raw_line in lrc.lines() {
@@ -1628,7 +1628,7 @@ fn align_auxiliary_lyrics(
 fn parse_lrc_timestamp(tag: &str) -> Option<u32> {
     let (min_s, sec_part) = tag.split_once(':')?;
     let mins: u32 = min_s.trim().parse().ok()?;
-    let (sec_s, frac_s) = match sec_part.split_once('.') {
+    let (sec_s, frac_s) = match sec_part.split_once(['.', ':']) {
         Some((s, f)) => (s, Some(f)),
         None => (sec_part, None),
     };
@@ -1637,9 +1637,11 @@ fn parse_lrc_timestamp(tag: &str) -> Option<u32> {
         None => 0,
         Some(f) if f.len() == 1 => f.parse::<u32>().ok()? * 100,
         Some(f) if f.len() == 2 => f.parse::<u32>().ok()? * 10,
-        Some(f) => f[..3.min(f.len())].parse::<u32>().ok()?,
+        Some(f) => f.get(..3)?.parse::<u32>().ok()?,
     };
-    Some(mins * 60_000 + secs * 1000 + millis)
+    mins.checked_mul(60_000)?
+        .checked_add(secs.checked_mul(1000)?)?
+        .checked_add(millis)
 }
 
 #[cfg(test)]
@@ -1756,10 +1758,10 @@ mod tests {
                 body: serde_json::json!({
                     "code": 200,
                     "lrc": {
-                        "lyric": "[00:01.00]作词：xx\n[00:10.00]もう隣にはいなかった\n[00:15.20]君が1番わかってるよね"
+                        "lyric": "[00:01.00]作词：xx\n[00:10:00]もう隣にはいなかった\n[00:15:200]君が1番わかってるよね"
                     },
                     "tlyric": {
-                        "lyric": "[00:01.00]//\n[00:10.02]你已经不在我身旁\n[00:15.20]你才是最清楚的吧"
+                        "lyric": "[00:01.00]//\n[00:10:02]你已经不在我身旁\n[00:15:20]你才是最清楚的吧"
                     },
                     "romalrc": {
                         "lyric": "[00:10.00]mou tonari ni wa inakatta\n[00:15.20]kimi ga ichiban wakatteru yo ne"
@@ -1774,6 +1776,8 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].translation, None);
         assert_eq!(lines[1].text, "もう隣にはいなかった");
+        assert_eq!(lines[1].start_ms, 10_000);
+        assert_eq!(lines[2].start_ms, 15_200);
         assert_eq!(lines[1].translation.as_deref(), Some("你已经不在我身旁"));
         assert_eq!(
             lines[1].romaji.as_deref(),
